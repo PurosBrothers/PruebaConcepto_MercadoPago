@@ -1,0 +1,275 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Prueba Mercado Pago</title>
+    <script src="https://sdk.mercadopago.com/js/v2"></script>
+    <style>
+      body {
+        font-family: sans-serif;
+        display: flex;
+        justify-content: center;
+        padding: 20px;
+      }
+      #paymentForm {
+        width: 100%;
+        max-width: 400px;
+        border: 1px solid #eee;
+        padding: 20px;
+        border-radius: 10px;
+      }
+      label {
+        font-size: 12px;
+        font-weight: bold;
+        display: block;
+        margin-bottom: 5px;
+      }
+      input,
+      select {
+        width: 100%;
+        height: 40px;
+        border: 1px solid #ccc;
+        border-radius: 5px;
+        padding: 0 10px;
+        margin-bottom: 15px;
+        font-size: 14px;
+        box-sizing: border-box;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+      }
+      .row > div {
+        flex: 1;
+      }
+      button {
+        width: 100%;
+        padding: 10px;
+        background: #009ee3;
+        color: white;
+        border: none;
+        cursor: pointer;
+        border-radius: 5px;
+        font-size: 15px;
+      }
+      button:disabled {
+        background: #aaa;
+        cursor: not-allowed;
+      }
+      #status {
+        margin-top: 15px;
+        font-size: 13px;
+        white-space: pre-wrap;
+      }
+      #paymentMethodBadge {
+        display: none;
+        font-size: 12px;
+        color: #009ee3;
+        margin-top: -10px;
+        margin-bottom: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <form id="paymentForm">
+      <label>Número de tarjeta</label>
+      <input
+        id="cardNumber"
+        type="text"
+        placeholder="4111 1111 1111 1111"
+        maxlength="19"
+      />
+      <div id="paymentMethodBadge"></div>
+
+      <label>Nombre del titular</label>
+      <input
+        id="cardholderName"
+        type="text"
+        placeholder="Como aparece en la tarjeta"
+      />
+
+      <div class="row">
+        <div>
+          <label>Vencimiento</label>
+          <input
+            id="expirationDate"
+            type="text"
+            placeholder="MM/AA"
+            maxlength="5"
+          />
+        </div>
+        <div>
+          <label>CVV</label>
+          <input
+            id="securityCode"
+            type="text"
+            placeholder="123"
+            maxlength="4"
+          />
+        </div>
+      </div>
+
+      <label>Tipo de documento</label>
+      <select id="docType">
+        <option value="CC">Cédula de ciudadanía</option>
+        <option value="CE">Cédula de extranjería</option>
+        <option value="NIT">NIT</option>
+        <option value="PP">Pasaporte</option>
+      </select>
+
+      <label>Número de documento</label>
+      <input id="docNumber" type="text" placeholder="Número de documento" />
+
+      <label>Email</label>
+      <input id="email" type="email" placeholder="correo@ejemplo.com" />
+
+      <label>Monto (COP)</label>
+      <input id="amount" type="number" placeholder="50000" min="1" />
+
+      <label>Descripción</label>
+      <input id="description" type="text" placeholder="Descripción del pago" />
+
+      <button type="submit" id="submitBtn">Pagar</button>
+      <div id="status"></div>
+    </form>
+
+    <script>
+      // ⚙️ Cambia esto por la URL de tu backend
+      const BACKEND_URL = "http://localhost:4000/api/payments";
+
+      window.onload = function () {
+        if (typeof MercadoPago === "undefined") {
+          document.getElementById("status").innerText = "SDK no cargó.";
+          return;
+        }
+
+        const mp = new MercadoPago("TEST-3212203c-6b67-40ef-9c2a-1224d846724c");
+        let paymentMethodId = null;
+        let binTimeout = null;
+
+        // --- Formateo de número de tarjeta ---
+        document
+          .getElementById("cardNumber")
+          .addEventListener("input", function () {
+            let v = this.value.replace(/\D/g, "").substring(0, 16);
+            this.value = v.replace(/(.{4})/g, "$1 ").trim();
+
+            // Detectar método de pago por BIN (primeros 6 dígitos)
+            const bin = v.substring(0, 6);
+            clearTimeout(binTimeout);
+            if (bin.length === 6) {
+              binTimeout = setTimeout(() => detectPaymentMethod(mp, bin), 300);
+            } else {
+              paymentMethodId = null;
+              document.getElementById("paymentMethodBadge").style.display =
+                "none";
+            }
+          });
+
+        // --- Formateo de fecha ---
+        document
+          .getElementById("expirationDate")
+          .addEventListener("input", function () {
+            let v = this.value.replace(/\D/g, "").substring(0, 4);
+            if (v.length > 2) v = v.slice(0, 2) + "/" + v.slice(2);
+            this.value = v;
+          });
+
+        // --- Detectar método de pago ---
+        async function detectPaymentMethod(mp, bin) {
+          try {
+            const result = await mp.getPaymentMethods({ bin });
+            const badge = document.getElementById("paymentMethodBadge");
+            if (result?.results?.length > 0) {
+              paymentMethodId = result.results[0].id;
+              badge.innerText = "✓ " + result.results[0].name;
+              badge.style.display = "block";
+            } else {
+              paymentMethodId = null;
+              badge.style.display = "none";
+            }
+          } catch (e) {
+            console.warn("No se pudo detectar el método de pago:", e);
+          }
+        }
+
+        // --- Submit ---
+        document
+          .getElementById("paymentForm")
+          .addEventListener("submit", async function (e) {
+            e.preventDefault();
+            const status = document.getElementById("status");
+            const btn = document.getElementById("submitBtn");
+            status.innerText = "";
+            btn.disabled = true;
+            btn.innerText = "Procesando...";
+
+            if (!paymentMethodId) {
+              status.innerText =
+                "❌ No se detectó el método de pago. Escribe los 16 dígitos completos.";
+              btn.disabled = false;
+              btn.innerText = "Pagar";
+              return;
+            }
+
+            const expRaw = document
+              .getElementById("expirationDate")
+              .value.split("/");
+
+            try {
+              // 1. Generar token de tarjeta
+              const cardToken = await mp.createCardToken({
+                cardNumber: document
+                  .getElementById("cardNumber")
+                  .value.replace(/\s/g, ""),
+                cardholderName: document.getElementById("cardholderName").value,
+                cardExpirationMonth: expRaw[0],
+                cardExpirationYear: "20" + expRaw[1],
+                securityCode: document.getElementById("securityCode").value,
+                identificationType: document.getElementById("docType").value,
+                identificationNumber:
+                  document.getElementById("docNumber").value,
+              });
+
+              console.log("Token generado:", cardToken.id);
+              console.log("Payload:", {
+                token: cardToken.id,
+                paymentMethodId,
+                amount: document.getElementById("amount").value,
+              });
+              // 2. Enviar al backend
+              const response = await fetch(BACKEND_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  token: cardToken.id,
+                  amount: document.getElementById("amount").value,
+                  description: document.getElementById("description").value,
+                  paymentMethodId: paymentMethodId,
+                  email: document.getElementById("email").value, // ← faltaba
+                  docType: document.getElementById("docType").value, // ← faltaba
+                  docNumber: document.getElementById("docNumber").value, // ← faltaba
+                }),
+              });
+
+              const data = await response.json();
+              console.log("Respuesta del backend:", data);
+
+              if (response.ok) {
+                status.innerHTML = `✅ Pago <strong>${data.status}</strong>: ${data.status_detail}\nID: ${data.id}`;
+              } else {
+                status.innerText =
+                  "❌ Error del backend: " + JSON.stringify(data, null, 2);
+              }
+            } catch (err) {
+              status.innerText = "❌ Error: " + err.message;
+              console.error(err);
+            } finally {
+              btn.disabled = false;
+              btn.innerText = "Pagar";
+            }
+          });
+      };
+    </script>
+  </body>
+</html>
